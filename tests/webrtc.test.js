@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_ICE_SERVERS,
   PartnerCallManager,
+  decryptE2eeControlPayload,
+  deriveSharedAesGcmKey,
   extractCandidateType,
+  generateCallEcdhKeyPair,
   generateStaticAuthOpenRelayServers,
-  resolveIceServers
+  resolveIceServers,
+  saveTurnConfig,
+  clearTurnConfig
 } from '../public/js/webrtc.js';
 
 function createFakeMediaEnv() {
@@ -509,6 +514,64 @@ test('WebRTC: retryConnection with forceRelay sends resetPc so callee rebuilds P
     caller.hangup(false);
     callee.hangup(false);
   } finally {
+    env.restore();
+  }
+});
+
+test('WebRTC Privacy & Security: decryptE2eeControlPayload blocks plaintext downgrade and forceRelayOnly strips non-relay ICE', async () => {
+  const kpA = await generateCallEcdhKeyPair();
+  const kpB = await generateCallEcdhKeyPair();
+  const aesKey = await deriveSharedAesGcmKey(kpA.keyPair.privateKey, kpB.publicKeyB64);
+  assert.ok(aesKey);
+
+  // Plaintext downgrade attempt must fail closed when encryption key is present
+  const downgraded = await decryptE2eeControlPayload(aesKey, JSON.stringify({ plain: { type: 'media_state', micMuted: true } }));
+  assert.equal(downgraded, null);
+
+  // forceRelayOnly mode must configure iceTransportPolicy='relay' and suppress host/srflx candidates
+  const env = createFakeMediaEnv();
+  const prevStorage = globalThis.localStorage;
+  const memStore = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+    setItem: (k, v) => memStore.set(k, String(v)),
+    removeItem: (k) => memStore.delete(k)
+  };
+  try {
+    saveTurnConfig({ forceRelayOnly: true });
+    const sent = [];
+    const mgr = new PartnerCallManager({
+      sendSignal: async (type, payload) => sent.push({ type, payload }),
+      onStatusChange: () => {},
+      onRemoteStream: () => {},
+      onLocalStream: () => {},
+      onIncomingCall: () => {},
+      onCallEnded: () => {},
+      getIsPolitePeer: () => false
+    });
+    await mgr.startCall({ video: false });
+    await mgr.handleSignal('call_accept', { video: false, callId: mgr.callId });
+    const pc = env.createdPcs[0];
+    assert.equal(pc.config.iceTransportPolicy, 'relay');
+
+    pc.onicecandidate({
+      candidate: { candidate: 'candidate:1 1 udp 1 192.168.1.10 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 }
+    });
+    pc.onicecandidate({
+      candidate: { candidate: 'candidate:2 1 udp 1 203.0.113.9 5001 typ srflx', sdpMid: '0', sdpMLineIndex: 0 }
+    });
+    pc.onicecandidate({
+      candidate: { candidate: 'candidate:3 1 tcp 1 198.51.100.2 443 typ relay', sdpMid: '0', sdpMLineIndex: 0 }
+    });
+    await mgr.sendQueue;
+
+    const icePayloads = sent.filter((s) => s.type === 'ice').map((s) => s.payload.candidate);
+    assert.equal(icePayloads.length, 1);
+    assert.match(icePayloads[0], /\btyp relay\b/);
+    mgr.hangup(false);
+    clearTurnConfig();
+  } finally {
+    globalThis.localStorage = prevStorage;
     env.restore();
   }
 });

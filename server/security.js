@@ -118,11 +118,11 @@ export function applySecurityHeaders(res, isHttps = false) {
     'Content-Security-Policy',
     [
       "default-src 'self'",
-      "script-src 'self' https://www.gstatic.com https://apis.google.com https://www.googletagmanager.com",
+      "script-src 'self' https://www.gstatic.com https://apis.google.com",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https://www.google-analytics.com",
+      "img-src 'self' data: blob:",
       "media-src 'self' blob:",
-      "connect-src 'self' ws: wss: https://*.googleapis.com https://*.cloudfunctions.net https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.gstatic.com https://www.google-analytics.com https://analytics.google.com",
+      "connect-src 'self' ws: wss: https://*.googleapis.com https://*.cloudfunctions.net https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.gstatic.com https://*.metered.live https://*.metered.ca",
       "font-src 'self'",
       "object-src 'none'",
       "base-uri 'self'",
@@ -143,7 +143,18 @@ export function applySecurityHeaders(res, isHttps = false) {
 }
 
 export function getClientIp(req) {
+  if (process.env.TRUST_PROXY === '1') {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) {
+      return xff.split(',')[0].trim();
+    }
+  }
   return req.socket?.remoteAddress || 'unknown';
+}
+
+export function hashIpForAudit(ip) {
+  if (!ip || typeof ip !== 'string' || ip === 'unknown') return 'unknown';
+  return crypto.createHmac('sha256', HMAC_SECRET).update(ip).digest('hex').slice(0, 16);
 }
 
 export class SlidingWindowRateLimiter {
@@ -181,32 +192,50 @@ export class SlidingWindowRateLimiter {
 }
 
 export class LoginLockoutTracker {
-  constructor(maxFailures = 5, lockDurationMs = 10 * 60 * 1000) {
+  constructor(maxFailures = 5, lockDurationMs = 10 * 60 * 1000, maxEntries = 10_000) {
     this.maxFailures = maxFailures;
     this.lockDurationMs = lockDurationMs;
+    this.maxEntries = maxEntries;
     this.records = new Map();
   }
 
+  _pruneExpired(now = Date.now()) {
+    for (const [k, rec] of this.records.entries()) {
+      if (rec.lockedUntil && now >= rec.lockedUntil) {
+        this.records.delete(k);
+      }
+    }
+  }
+
   isLocked(identifier) {
+    const now = Date.now();
     const rec = this.records.get(identifier);
     if (!rec) return { locked: false };
-    if (rec.lockedUntil && Date.now() < rec.lockedUntil) {
+    if (rec.lockedUntil && now < rec.lockedUntil) {
       return {
         locked: true,
-        retryAfterSec: Math.ceil((rec.lockedUntil - Date.now()) / 1000)
+        retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000)
       };
     }
-    if (rec.lockedUntil && Date.now() >= rec.lockedUntil) {
+    if (rec.lockedUntil && now >= rec.lockedUntil) {
       this.records.delete(identifier);
     }
     return { locked: false };
   }
 
   recordFailure(identifier) {
+    const now = Date.now();
+    if (this.records.size >= this.maxEntries) {
+      this._pruneExpired(now);
+      if (this.records.size >= this.maxEntries) {
+        const oldestKey = this.records.keys().next().value;
+        if (oldestKey !== undefined) this.records.delete(oldestKey);
+      }
+    }
     const rec = this.records.get(identifier) || { count: 0, lockedUntil: 0 };
     rec.count += 1;
     if (rec.count >= this.maxFailures) {
-      rec.lockedUntil = Date.now() + this.lockDurationMs;
+      rec.lockedUntil = now + this.lockDurationMs;
     }
     this.records.set(identifier, rec);
   }
@@ -313,19 +342,33 @@ export function verifyCsrfOrigin(req) {
   const method = (req.method || 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
   const host = req.headers.host;
+  const allowedHosts = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      try {
+        return new URL(s).host;
+      } catch {
+        return s;
+      }
+    });
+  const isHostAllowed = (candidateHost) =>
+    allowedHosts.length > 0 ? allowedHosts.includes(candidateHost) : candidateHost === host;
+
   const origin = req.headers.origin;
   const referer = req.headers.referer;
   if (origin) {
     try {
       const originHost = new URL(origin).host;
-      if (originHost !== host) return false;
+      if (!isHostAllowed(originHost)) return false;
     } catch {
       return false;
     }
   } else if (referer) {
     try {
       const refHost = new URL(referer).host;
-      if (refHost !== host) return false;
+      if (!isHostAllowed(refHost)) return false;
     } catch {
       return false;
     }

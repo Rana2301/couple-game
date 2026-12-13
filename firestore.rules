@@ -17,10 +17,15 @@ service cloud.firestore {
     }
 
     function isValidHostId(hostId) {
-      return hostId.matches('^DUO-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$');
+      return hostId is string
+        && hostId.matches('^DUO-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$');
     }
 
-    // 1. Unique Usernames Registry: prevents duplicate usernames & hijacking
+    function otherPlayerId(roomData) {
+      return roomData.playerIds[0] == request.auth.uid ? roomData.playerIds[1] : roomData.playerIds[0];
+    }
+
+    // 1. Unique Usernames Registry: prevents duplicate usernames & unauthenticated enumeration
     match /usernames/{username} {
       allow get: if isSignedIn();
       allow list: if false;
@@ -33,19 +38,21 @@ service cloud.firestore {
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
-    // 1b. Username-to-Email Login Lookup (single-doc get only; listing strictly blocked)
-    match /login_lookup/{username} {
-      allow get: if true;
+    // 1b. Encrypted Username Login Lookup (v2 only: 64-hex PBKDF2 doc ID + AES-GCM encrypted email; zero plaintext email/UID leaks)
+    match /login_lookup/{lookupId} {
+      allow get: if lookupId.matches('^[0-9a-f]{64}$') && resource.data.v == 2;
       allow list: if false;
       allow create, update: if isSignedIn()
-        && username.matches('^[a-z0-9_]{3,24}$')
-        && request.resource.data.keys().hasOnly(['uid', 'email'])
+        && lookupId.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly(['v', 'iv', 'ct', 'uid'])
+        && request.resource.data.v == 2
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.email is string
-        && request.resource.data.email.size() >= 3
-        && request.resource.data.email.size() <= 160
-        && existsAfter(/databases/$(database)/documents/usernames/$(username))
-        && getAfter(/databases/$(database)/documents/usernames/$(username)).data.uid == request.auth.uid;
+        && request.resource.data.iv is string
+        && request.resource.data.iv.size() >= 12
+        && request.resource.data.iv.size() <= 64
+        && request.resource.data.ct is string
+        && request.resource.data.ct.size() >= 16
+        && request.resource.data.ct.size() <= 512;
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
@@ -55,16 +62,22 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isSignedIn()
         && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'username', 'displayName', 'uniqueTag', 'currentHostId', 'createdAt', 'lastLoginAt'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.username is string
         && request.resource.data.username.matches('^[a-z0-9_]{3,24}$')
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 2
-        && request.resource.data.displayName.size() <= 32;
+        && request.resource.data.displayName.size() <= 32
+        && request.resource.data.currentHostId == null
+        && request.resource.data.createdAt is int
+        && request.resource.data.lastLoginAt is int;
       allow update: if isSignedIn()
         && request.auth.uid == uid
         && request.resource.data.uid == resource.data.uid
-        && request.resource.data.username == resource.data.username;
+        && request.resource.data.username == resource.data.username
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentHostId', 'lastLoginAt'])
+        && (request.resource.data.currentHostId == null || isValidHostId(request.resource.data.currentHostId));
       allow delete: if isSignedIn() && request.auth.uid == uid;
 
       match /security_events/{eventId} {
@@ -73,6 +86,10 @@ service cloud.firestore {
           && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['eventType', 'detail', 'createdAt'])
           && request.resource.data.eventType is string
+          && request.resource.data.eventType.size() >= 1
+          && request.resource.data.eventType.size() <= 64
+          && request.resource.data.detail is string
+          && request.resource.data.detail.size() <= 240
           && request.resource.data.createdAt is int;
         allow update: if false;
         allow delete: if isSignedIn() && request.auth.uid == uid;
@@ -83,12 +100,17 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['gameType', 'winnerId', 'summary', 'playedAt'])
+          && request.resource.data.gameType is string
+          && request.resource.data.gameType.size() <= 32
+          && (request.resource.data.winnerId == null || (request.resource.data.winnerId is string && request.resource.data.winnerId.size() <= 128))
+          && request.resource.data.summary is string
+          && request.resource.data.summary.size() <= 200
           && request.resource.data.playedAt is int;
         allow update: if false;
       }
     }
 
-    // 3. Couple Rooms: strictly max 2 players, no room listing, optional server-checked PIN
+    // 3. Couple Rooms: strictly max 2 players, no room listing, PBKDF2 PIN check, immutable lock
     match /rooms/{hostId} {
       allow list: if false;
       allow get: if isSignedIn() && (
@@ -101,11 +123,16 @@ service cloud.firestore {
         && request.resource.data.hostId == hostId
         && request.resource.data.hostUserId == request.auth.uid
         && request.resource.data.playerIds == [request.auth.uid]
+        && request.resource.data.players is list
+        && request.resource.data.players.size() == 1
         && request.resource.data.maxPlayers == 2
+        && request.resource.data.hasPasscode is bool
+        && request.resource.data.gameType is string
+        && request.resource.data.gameType.size() <= 32
         && request.resource.data.locked == false
         && request.resource.data.status == 'waiting';
 
-      // Partner Join OR In-Room Gameplay / Game Switch / Exit
+      // Partner Join OR In-Room Gameplay / Host Game Switch / Exit
       allow update: if isSignedIn() && (
         // Case A: Partner joining an unlocked 1/2 room (strictly blocks 3rd user!)
         (
@@ -115,9 +142,13 @@ service cloud.firestore {
           && !(request.auth.uid in resource.data.playerIds)
           && request.resource.data.hostId == resource.data.hostId
           && request.resource.data.hostUserId == resource.data.hostUserId
+          && request.resource.data.gameType == resource.data.gameType
           && request.resource.data.maxPlayers == 2
+          && request.resource.data.hasPasscode == resource.data.hasPasscode
           && request.resource.data.locked == true
           && request.resource.data.status == 'playing'
+          && request.resource.data.players is list
+          && request.resource.data.players.size() == 2
           && request.resource.data.playerIds.size() == 2
           && request.resource.data.playerIds[0] == resource.data.hostUserId
           && request.resource.data.playerIds[1] == request.auth.uid
@@ -126,6 +157,7 @@ service cloud.firestore {
             || (
               exists(/databases/$(database)/documents/rooms/$(hostId)/pin_check/hash)
               && request.resource.data.joinPinProof is string
+              && request.resource.data.joinPinProof.matches('^[0-9a-f]{64}$')
               && request.resource.data.joinPinProof == get(/databases/$(database)/documents/rooms/$(hostId)/pin_check/hash).data.verifier
             )
           )
@@ -137,9 +169,44 @@ service cloud.firestore {
           && request.resource.data.hostId == resource.data.hostId
           && request.resource.data.hostUserId == resource.data.hostUserId
           && request.resource.data.playerIds == resource.data.playerIds
+          && request.resource.data.players == resource.data.players
           && request.resource.data.maxPlayers == 2
           && request.resource.data.hasPasscode == resource.data.hasPasscode
+          && request.resource.data.gameType == resource.data.gameType
+          && request.resource.data.locked == resource.data.locked
           && request.resource.data.status in ['waiting', 'playing', 'migrated', 'closed']
+          && (request.resource.data.status != 'waiting' || resource.data.status == 'waiting')
+          && (
+            request.resource.data.status != 'migrated'
+            || (
+              request.auth.uid == resource.data.hostUserId
+              && isValidHostId(request.resource.data.nextHostId)
+            )
+          )
+          && (
+            request.resource.data.status != 'closed'
+            || request.resource.data.closedBy == request.auth.uid
+          )
+          && (
+            resource.data.gameType != 'quiz'
+            || resource.data.gameState.phase != 'answering'
+            || (
+              (
+                request.resource.data.gameState.phase == 'answering'
+                || (
+                  otherPlayerId(resource.data) in resource.data.gameState.lockedUsers
+                  && resource.data.gameState.lockedUsers[otherPlayerId(resource.data)] == true
+                )
+              )
+              && (
+                !(otherPlayerId(resource.data) in request.resource.data.gameState.lockedUsers)
+                || (
+                  otherPlayerId(resource.data) in resource.data.gameState.lockedUsers
+                  && resource.data.gameState.lockedUsers[otherPlayerId(resource.data)] == true
+                )
+              )
+            )
+          )
         )
       );
 
@@ -152,22 +219,34 @@ service cloud.firestore {
           && docId == 'hash'
           && roomDoc(hostId).data.hostUserId == request.auth.uid
           && request.resource.data.keys().hasOnly(['verifier'])
-          && request.resource.data.verifier is string;
+          && request.resource.data.verifier is string
+          && request.resource.data.verifier.matches('^[0-9a-f]{64}$');
         allow update: if false;
         allow delete: if isVerifiedMember(hostId);
       }
 
       // Per-user private state (UNO hand, Quiz secret pick)
       match /private/{uid} {
-        // Quiz answers become readable to partner ONLY after room marks quizRevealed == true
+        // Quiz answers become readable to partner ONLY after BOTH players have locked in and phase is reveal/finished
         allow read: if isVerifiedMember(hostId) && (
           request.auth.uid == uid
           || (
             roomDoc(hostId).data.gameType == 'quiz'
             && roomDoc(hostId).data.gameState.phase in ['reveal', 'finished']
+            && roomDoc(hostId).data.playerIds.size() == 2
+            && roomDoc(hostId).data.playerIds[0] in roomDoc(hostId).data.gameState.lockedUsers
+            && roomDoc(hostId).data.playerIds[1] in roomDoc(hostId).data.gameState.lockedUsers
+            && roomDoc(hostId).data.gameState.lockedUsers[roomDoc(hostId).data.playerIds[0]] == true
+            && roomDoc(hostId).data.gameState.lockedUsers[roomDoc(hostId).data.playerIds[1]] == true
           )
         );
-        allow create, update: if isVerifiedMember(hostId);
+        // Initial deal may create partner's doc once; all subsequent updates are strictly owner-only
+        allow create: if isVerifiedMember(hostId)
+          && (
+            request.auth.uid == uid
+            || !exists(/databases/$(database)/documents/rooms/$(hostId)/private/$(uid))
+          );
+        allow update: if isVerifiedMember(hostId) && request.auth.uid == uid;
         allow delete: if isVerifiedMember(hostId);
       }
 
@@ -200,6 +279,10 @@ service cloud.firestore {
           && request.resource.data.toUid != request.auth.uid
           && request.resource.data.toUid in roomDoc(hostId).data.playerIds
           && request.resource.data.signalType in ['call_invite', 'call_accept', 'call_reject', 'call_end', 'offer', 'answer', 'ice']
+          && (
+            request.resource.data.payload == null
+            || (request.resource.data.payload is map && request.resource.data.payload.keys().size() <= 12)
+          )
           && request.resource.data.createdAt is int;
         allow update: if false;
         allow delete: if isVerifiedMember(hostId);

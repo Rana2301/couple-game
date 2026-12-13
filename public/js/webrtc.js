@@ -155,9 +155,12 @@ export async function encryptE2eeControlPayload(aesKey, payloadObj) {
   });
 }
 
-export async function decryptE2eeControlPayload(aesKey, rawText) {
+export async function decryptE2eeControlPayload(aesKey, rawText, { requireEncryption = Boolean(aesKey) } = {}) {
   const parsed = JSON.parse(rawText);
-  if (parsed && parsed.plain) return parsed.plain;
+  if (parsed && parsed.plain) {
+    if (requireEncryption || aesKey) return null;
+    return parsed.plain;
+  }
   if (!aesKey || !parsed || !parsed.iv || !parsed.ct) return null;
   const subtle = getSubtleCrypto();
   if (!subtle) return null;
@@ -213,21 +216,22 @@ let cachedDynamicIce = { url: '', servers: null, fetchedAt: 0 };
 export function loadSavedTurnConfig() {
   try {
     if (typeof localStorage === 'undefined') {
-      return { turnApiUrl: '', customTurnUrl: '', customTurnUser: '', customTurnCredential: '' };
+      return { turnApiUrl: '', customTurnUrl: '', customTurnUser: '', customTurnCredential: '', forceRelayOnly: false };
     }
     const raw = localStorage.getItem(TURN_STORAGE_KEY);
     if (!raw) {
-      return { turnApiUrl: '', customTurnUrl: '', customTurnUser: '', customTurnCredential: '' };
+      return { turnApiUrl: '', customTurnUrl: '', customTurnUser: '', customTurnCredential: '', forceRelayOnly: false };
     }
     const parsed = JSON.parse(raw);
     return {
       turnApiUrl: typeof parsed.turnApiUrl === 'string' ? parsed.turnApiUrl.trim() : '',
       customTurnUrl: typeof parsed.customTurnUrl === 'string' ? parsed.customTurnUrl.trim() : '',
       customTurnUser: typeof parsed.customTurnUser === 'string' ? parsed.customTurnUser.trim() : '',
-      customTurnCredential: typeof parsed.customTurnCredential === 'string' ? parsed.customTurnCredential.trim() : ''
+      customTurnCredential: typeof parsed.customTurnCredential === 'string' ? parsed.customTurnCredential.trim() : '',
+      forceRelayOnly: Boolean(parsed.forceRelayOnly)
     };
   } catch (_err) {
-    return { turnApiUrl: '', customTurnUrl: '', customTurnUser: '', customTurnCredential: '' };
+    return { turnApiUrl: '', customTurnUrl: '', customTurnUser: '', customTurnCredential: '', forceRelayOnly: false };
   }
 }
 
@@ -237,7 +241,8 @@ export function saveTurnConfig(cfg = {}) {
     turnApiUrl: typeof cfg.turnApiUrl === 'string' ? cfg.turnApiUrl.trim() : '',
     customTurnUrl: typeof cfg.customTurnUrl === 'string' ? cfg.customTurnUrl.trim() : '',
     customTurnUser: typeof cfg.customTurnUser === 'string' ? cfg.customTurnUser.trim() : '',
-    customTurnCredential: typeof cfg.customTurnCredential === 'string' ? cfg.customTurnCredential.trim() : ''
+    customTurnCredential: typeof cfg.customTurnCredential === 'string' ? cfg.customTurnCredential.trim() : '',
+    forceRelayOnly: Boolean(cfg.forceRelayOnly)
   };
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem(TURN_STORAGE_KEY, JSON.stringify(clean));
@@ -325,10 +330,21 @@ export async function resolveIceServers({ forceRefresh = false, fetchImpl = getR
   }
 
   let dynamicServers = [];
-  if (apiUrl && apiUrl.startsWith('https://') && typeof fetchImpl === 'function') {
+  let validHttpsApiUrl = '';
+  if (apiUrl) {
+    try {
+      const parsedUrl = new URL(apiUrl);
+      if (parsedUrl.protocol === 'https:') {
+        validHttpsApiUrl = parsedUrl.toString();
+      }
+    } catch (_err) {
+      // Invalid URL ignored
+    }
+  }
+  if (validHttpsApiUrl && typeof fetchImpl === 'function') {
     const cacheValid =
       !forceRefresh &&
-      cachedDynamicIce.url === apiUrl &&
+      cachedDynamicIce.url === validHttpsApiUrl &&
       Array.isArray(cachedDynamicIce.servers) &&
       Date.now() - cachedDynamicIce.fetchedAt < ICE_CACHE_TTL_MS;
 
@@ -338,12 +354,12 @@ export async function resolveIceServers({ forceRefresh = false, fetchImpl = getR
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
       try {
-        const res = await fetchImpl(apiUrl, controller ? { signal: controller.signal } : undefined);
+        const res = await fetchImpl(validHttpsApiUrl, controller ? { signal: controller.signal } : undefined);
         if (res.ok) {
           const data = await res.json();
           const list = Array.isArray(data) ? data : (data && Array.isArray(data.iceServers)) ? data.iceServers : [];
           dynamicServers = list.filter((s) => s && s.urls);
-          cachedDynamicIce = { url: apiUrl, servers: dynamicServers, fetchedAt: Date.now() };
+          cachedDynamicIce = { url: validHttpsApiUrl, servers: dynamicServers, fetchedAt: Date.now() };
         }
       } catch (_err) {
         // Fallback cleanly to configured / default ICE servers
@@ -568,7 +584,9 @@ export class PartnerCallManager {
     };
     dc.onmessage = async (event) => {
       try {
-        const msg = await decryptE2eeControlPayload(this.e2eeAesKey, event.data);
+        const msg = await decryptE2eeControlPayload(this.e2eeAesKey, event.data, {
+          requireEncryption: Boolean(this.e2eeAesKey || this.remotePubKeyB64)
+        });
         if (!msg || typeof msg !== 'object') return;
         if (msg.type === 'media_state') {
           this.peerMediaState = {
@@ -955,12 +973,15 @@ export class PartnerCallManager {
       return this.pc;
     }
 
+    const savedTurn = loadSavedTurnConfig();
+    const effectiveTransportPolicy = savedTurn.forceRelayOnly ? 'relay' : iceTransportPolicy;
+    this._forceRelayOnly = effectiveTransportPolicy === 'relay';
     const iceServers = await resolveIceServers({ fetchImpl: this.fetchImpl });
     const RTCPC = getRoot().RTCPeerConnection;
     const pc = new RTCPC({
       iceServers,
       iceCandidatePoolSize: 2,
-      iceTransportPolicy
+      iceTransportPolicy: effectiveTransportPolicy
     });
 
     const MS = getRoot().MediaStream;
@@ -1018,6 +1039,7 @@ export class PartnerCallManager {
     pc.onicecandidate = (event) => {
       if (!event.candidate || !event.candidate.candidate) return;
       const candType = extractCandidateType(event.candidate.candidate);
+      if (this._forceRelayOnly && candType !== 'relay') return;
       if (candType) this.localCandidateTypes.add(candType);
 
       const cand = typeof event.candidate.toJSON === 'function'
@@ -1139,6 +1161,9 @@ export class PartnerCallManager {
   async _processSignal(signalType, payload) {
     const incomingCallId = (payload && payload.callId) || null;
 
+    if (payload && typeof payload.ecdhPub === 'string' && payload.ecdhPub.length > 256) {
+      throw new Error('Invalid E2EE key payload');
+    }
     if (signalType === 'call_invite') {
       if (payload && payload.ecdhPub) {
         this.remotePubKeyB64 = payload.ecdhPub;
@@ -1183,6 +1208,7 @@ export class PartnerCallManager {
     }
 
     if (signalType === 'offer' && payload) {
+      if (typeof payload.sdp !== 'string' || payload.sdp.length > 65536) return;
       if (!this.localStream) return;
       if (incomingCallId && this.callId && incomingCallId !== this.callId) {
         if (this.pc) return;
@@ -1231,6 +1257,7 @@ export class PartnerCallManager {
     }
 
     if (signalType === 'answer' && payload && this.pc) {
+      if (typeof payload.sdp !== 'string' || payload.sdp.length > 65536) return;
       if (incomingCallId && this.callId && incomingCallId !== this.callId) return;
       if (payload.ecdhPub) {
         await this._ingestRemoteEcdhKey(payload.ecdhPub);
@@ -1248,7 +1275,7 @@ export class PartnerCallManager {
 
     if (signalType === 'ice' && payload) {
       if (incomingCallId && this.callId && incomingCallId !== this.callId) return;
-      if (!payload.candidate) return;
+      if (typeof payload.candidate !== 'string' || !payload.candidate || payload.candidate.length > 2048) return;
       const rType = extractCandidateType(payload.candidate);
       if (rType) this.remoteCandidateTypes.add(rType);
 

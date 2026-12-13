@@ -22,6 +22,9 @@ import {
 import {
   generateHostId,
   computePinVerifier,
+  deriveLoginLookupId,
+  encryptLookupEmail,
+  decryptLookupEmail,
   validateUsername,
   generateUniqueNumberTag,
   attachNumberToDisplayName,
@@ -1957,20 +1960,22 @@ function setRegUsernameStatus(msg = '', kind = '') {
   box.className = `field-status${kind ? ` ${kind}` : ''}`;
 }
 
-async function ensureLoginLookupLinked(uid, username, email) {
-  if (!db || !uid || !username || !email) return;
-  const cacheKey = `${uid}:${username}`;
-  if (ensureLoginLookupLinked._done === cacheKey) return;
-  ensureLoginLookupLinked._done = cacheKey;
+async function saveEncryptedLoginLookup(uid, username, password, email) {
+  if (!db || !uid || !username || !password || !email) return;
   try {
-    const ref = doc(db, 'login_lookup', username);
-    const snap = await getDoc(ref);
-    const emailLower = email.trim().toLowerCase();
-    if (!snap.exists() || !snap.data() || snap.data().email !== emailLower) {
-      await setDoc(ref, { uid, email: emailLower });
-    }
+    const [lookupId, enc] = await Promise.all([
+      deriveLoginLookupId(username, password),
+      encryptLookupEmail(username, password, email)
+    ]);
+    if (!lookupId || !enc) return;
+    await setDoc(doc(db, 'login_lookup', lookupId), {
+      v: 2,
+      iv: enc.iv,
+      ct: enc.ct,
+      uid
+    });
   } catch (_err) {
-    // Best-effort backfill
+    // Best-effort encrypted lookup sync
   }
 }
 
@@ -1992,9 +1997,6 @@ function subscribeToUser(uid) {
       const profile = snap.data();
       state.profile = profile;
       updateTopbar();
-      if (profile.username && state.authUser && state.authUser.email) {
-        ensureLoginLookupLinked(uid, profile.username, state.authUser.email);
-      }
 
       if (profile.currentHostId) {
         subscribeToRoom(profile.currentHostId);
@@ -2183,6 +2185,11 @@ async function switchRoomGame(newGameType, unoVariant = state.selectedUnoVariant
     nextHostId: newHostId,
     nextGameType: newGameType
   }).catch(() => {});
+  if (oldHostId) {
+    setTimeout(() => {
+      cleanupRoomDocs(oldHostId).catch(() => {});
+    }, 12000);
+  }
   showToast(`Game ready! New Private Host ID: ${newHostId}`, true);
   return true;
 }
@@ -2226,19 +2233,8 @@ function bindEvents() {
       );
       return false;
     }
-    if (!db) return true;
-    try {
-      const snap = await getDoc(doc(db, 'login_lookup', clean));
-      if (snap.exists()) {
-        setRegUsernameStatus(`✗ @${clean} is already taken — choose another or tap New #`, 'taken');
-        return false;
-      }
-      setRegUsernameStatus(`✓ @${clean} is unique & available`, 'ok');
-      return true;
-    } catch (_err) {
-      setRegUsernameStatus('');
-      return true;
-    }
+    setRegUsernameStatus(`✓ @${clean} format valid (checked securely on signup)`, 'ok');
+    return true;
   };
 
   const scheduleUsernameCheck = (val) => {
@@ -2327,16 +2323,25 @@ function bindEvents() {
       let emailToUse = parsed.email;
       let expectedLookupUid = null;
       if (parsed.mode === 'username') {
-        const lookupSnap = await getDoc(doc(db, 'login_lookup', parsed.username));
-        if (!lookupSnap.exists() || !lookupSnap.data() || !lookupSnap.data().email) {
+        const lookupId = await deriveLoginLookupId(parsed.username, password);
+        const lookupSnap = lookupId ? await getDoc(doc(db, 'login_lookup', lookupId)) : null;
+        if (!lookupSnap || !lookupSnap.exists()) {
+          const msg =
+            'Email ID / Username or password is wrong. (If this is an older account, sign in with your Email once to upgrade username login.)';
+          setLoginError(msg);
+          showToast(msg);
+          return;
+        }
+        const lookupData = lookupSnap.data();
+        const decryptedEmail = await decryptLookupEmail(parsed.username, password, lookupData);
+        if (!decryptedEmail) {
           const msg =
             'Email ID / Username or password is wrong. Enter the correct username/email and password.';
           setLoginError(msg);
           showToast(msg);
           return;
         }
-        const lookupData = lookupSnap.data();
-        emailToUse = lookupData.email;
+        emailToUse = decryptedEmail;
         expectedLookupUid = lookupData.uid || null;
       }
 
@@ -2348,8 +2353,8 @@ function bindEvents() {
         showToast(msg);
         return;
       }
+      const userSnap = await getDoc(doc(db, 'users', cred.user.uid)).catch(() => null);
       if (parsed.mode === 'username') {
-        const userSnap = await getDoc(doc(db, 'users', cred.user.uid)).catch(() => null);
         if (userSnap && userSnap.exists() && userSnap.data() && userSnap.data().username !== parsed.username) {
           await signOut(auth).catch(() => {});
           const msg = 'Security check failed: username mismatch. Sign in with your own unique username.';
@@ -2357,6 +2362,8 @@ function bindEvents() {
           showToast(msg);
           return;
         }
+      } else if (userSnap && userSnap.exists() && userSnap.data() && userSnap.data().username) {
+        saveEncryptedLoginLookup(cred.user.uid, userSnap.data().username, password, emailToUse);
       }
       if (loginPwEl) loginPwEl.value = '';
       setLoginError('');
@@ -2433,13 +2440,6 @@ function bindEvents() {
         throw new Error(initError || 'Firebase connection not ready. Please reload.');
       }
 
-      // 1. Check username uniqueness BEFORE creating Firebase Auth account
-      const existingLookup = await getDoc(doc(db, 'login_lookup', username));
-      if (existingLookup.exists()) {
-        setRegUsernameStatus(`✗ @${username} is already taken!`, 'taken');
-        throw new Error(`Username "@${username}" is already taken. Every user must have a unique username.`);
-      }
-
       state.isRegistering = true;
       const cred = await createUserWithEmailAndPassword(auth, regEmail, regPassword);
       el('regPassword').value = '';
@@ -2471,7 +2471,7 @@ function bindEvents() {
         state.isRegistering = false;
       }
 
-      await setDoc(doc(db, 'login_lookup', username), { uid, email: regEmail }).catch(() => {});
+      await saveEncryptedLoginLookup(uid, username, regPassword, regEmail);
 
       await logSecurityEvent(uid, 'account_registered', `Unique profile ${displayName} (@${username}) created`);
       state.authUser = cred.user;
@@ -2928,6 +2928,8 @@ function bindEvents() {
     el('customTurnUrlInput').value = saved.customTurnUrl;
     el('customTurnUserInput').value = saved.customTurnUser;
     el('customTurnCredInput').value = saved.customTurnCredential;
+    const relayCheck = el('forceRelayOnlyInput');
+    if (relayCheck) relayCheck.checked = Boolean(saved.forceRelayOnly);
     el('turnTestResult').textContent = 'Click test to verify whether STUN and TURN relay candidates work on your connection.';
     el('turnModal').classList.remove('hidden');
   });
@@ -2954,11 +2956,13 @@ function bindEvents() {
 
   el('turnConfigForm').addEventListener('submit', (e) => {
     e.preventDefault();
+    const relayCheck = el('forceRelayOnlyInput');
     saveTurnConfig({
       turnApiUrl: el('turnApiUrlInput').value,
       customTurnUrl: el('customTurnUrlInput').value,
       customTurnUser: el('customTurnUserInput').value,
-      customTurnCredential: el('customTurnCredInput').value
+      customTurnCredential: el('customTurnCredInput').value,
+      forceRelayOnly: Boolean(relayCheck && relayCheck.checked)
     });
     el('turnModal').classList.add('hidden');
     showToast('Cross-network TURN relay settings saved!', true);
@@ -2970,6 +2974,8 @@ function bindEvents() {
     el('customTurnUrlInput').value = '';
     el('customTurnUserInput').value = '';
     el('customTurnCredInput').value = '';
+    const relayCheck = el('forceRelayOnlyInput');
+    if (relayCheck) relayCheck.checked = false;
     showToast('Reset to default STUN/TURN relay settings.', true);
   });
 }

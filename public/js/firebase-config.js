@@ -6,7 +6,6 @@ export const firebaseConfig = {
   storageBucket: 'couple-goal-8b073.firebasestorage.app',
   messagingSenderId: '563452310394',
   appId: '1:563452310394:web:87fd31dbe295c1816e9cc3',
-  measurementId: 'G-M4N6JYQE4Z',
   // Optional private TURN relay for strict mobile/NAT networks (e.g. free 20GB/mo at metered.ca/tools/openrelay):
   turnApiUrl: '',
   iceServers: []

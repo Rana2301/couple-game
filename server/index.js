@@ -10,6 +10,7 @@ import {
   applySecurityHeaders,
   generateId,
   getClientIp,
+  hashIpForAudit,
   hashPassword,
   LoginLockoutTracker,
   parseCookies,
@@ -104,10 +105,13 @@ export function createAppServer({ dbPath } = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
-    const isHttps = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+    const isHttps =
+      req.socket.encrypted ||
+      (process.env.TRUST_PROXY === '1' && req.headers['x-forwarded-proto'] === 'https');
     applySecurityHeaders(res, isHttps);
 
     const ip = getClientIp(req);
+    const ipHash = hashIpForAudit(ip);
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = urlObj.pathname;
     const method = (req.method || 'GET').toUpperCase();
@@ -175,7 +179,7 @@ export function createAppServer({ dbPath } = {}) {
             expiresAt,
             userAgent: req.headers['user-agent']
           });
-          db.logSecurityEvent('account_registered', userId, ip, 'Account created with scrypt');
+          db.logSecurityEvent('account_registered', userId, ipHash, 'Account created with scrypt');
 
           const token = signSessionToken(sessionId, expiresAt);
           setSessionCookie(res, token, Math.floor(SESSION_TTL_MS / 1000), isHttps);
@@ -214,7 +218,7 @@ export function createAppServer({ dbPath } = {}) {
           if (!user || !valid) {
             lockout.recordFailure(lockKey);
             if (user) {
-              db.logSecurityEvent('login_failed', user.id, ip, 'Incorrect password');
+              db.logSecurityEvent('login_failed', user.id, ipHash, 'Incorrect password');
             }
             return sendJson(res, 401, { error: 'Invalid username or password' });
           }
@@ -230,7 +234,7 @@ export function createAppServer({ dbPath } = {}) {
             expiresAt,
             userAgent: req.headers['user-agent']
           });
-          db.logSecurityEvent('login_success', user.id, ip, 'Authenticated session started');
+          db.logSecurityEvent('login_success', user.id, ipHash, 'Authenticated session started');
 
           const token = signSessionToken(sessionId, expiresAt);
           setSessionCookie(res, token, Math.floor(SESSION_TTL_MS / 1000), isHttps);
@@ -248,7 +252,7 @@ export function createAppServer({ dbPath } = {}) {
           const auth = authenticateRequest(req);
           if (auth) {
             db.revokeSession(auth.sessionId);
-            db.logSecurityEvent('logout', auth.user.id, ip, 'Session revoked');
+            db.logSecurityEvent('logout', auth.user.id, ipHash, 'Session revoked');
           }
           clearSessionCookie(res, isHttps);
           return sendJson(res, 200, { ok: true });
@@ -258,7 +262,7 @@ export function createAppServer({ dbPath } = {}) {
           const auth = authenticateRequest(req);
           if (!auth) return sendJson(res, 401, { error: 'Authentication required' });
           db.revokeAllUserSessions(auth.user.id);
-          db.logSecurityEvent('logout_all_sessions', auth.user.id, ip, 'All sessions revoked');
+          db.logSecurityEvent('logout_all_sessions', auth.user.id, ipHash, 'All sessions revoked');
           clearSessionCookie(res, isHttps);
           return sendJson(res, 200, { ok: true });
         }
@@ -430,8 +434,23 @@ export function createAppServer({ dbPath } = {}) {
   const pruneTimer = setInterval(() => db.pruneExpiredSessions(), 30 * 60 * 1000);
   pruneTimer.unref();
 
+  const wsHeartbeatTimer = setInterval(() => {
+    for (const sockets of rooms.socketsByUser.values()) {
+      for (const ws of sockets) {
+        if (!ws.isAlive) {
+          ws.close(1001, 'Connection timed out');
+          continue;
+        }
+        ws.isAlive = false;
+        ws.ping();
+      }
+    }
+  }, 30_000);
+  wsHeartbeatTimer.unref();
+
   const shutdown = () => {
     clearInterval(pruneTimer);
+    clearInterval(wsHeartbeatTimer);
     clearInterval(rooms.cleanupTimer);
     for (const sockets of rooms.socketsByUser.values()) {
       for (const ws of sockets) {

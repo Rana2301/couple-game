@@ -16,13 +16,114 @@ export function generateHostId() {
   return `DUO-${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
 }
 
-export async function computePinVerifier(hostId, passcode) {
-  const text = `${hostId}:${passcode}`;
-  const data = new TextEncoder().encode(text);
-  const hashBuf = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hashBuf))
+function bytesToHex(buf) {
+  return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+function hexToBytes(hex) {
+  if (typeof hex !== 'string' || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
+    return new Uint8Array(0);
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function derivePbkdf2Bits(secretText, saltText, iterations = 100000, bitLength = 256) {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secretText),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  return crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(saltText),
+      iterations,
+      hash: 'SHA-256'
+    },
+    keyMaterial,
+    bitLength
+  );
+}
+
+export async function computePinVerifier(hostId, passcode) {
+  const bits = await derivePbkdf2Bits(String(passcode || ''), `couplegoal-pin-v2:${hostId}`, 100000, 256);
+  return bytesToHex(bits);
+}
+
+export async function deriveLoginLookupId(username, password) {
+  const cleanUser = validateUsername(username);
+  if (!cleanUser || typeof password !== 'string' || !password) return null;
+  const bits = await derivePbkdf2Bits(password, `couplegoal-lookup-id-v2:${cleanUser}`, 100000, 256);
+  return bytesToHex(bits);
+}
+
+async function deriveLoginLookupAesKey(username, password, usage) {
+  const cleanUser = validateUsername(username);
+  if (!cleanUser || typeof password !== 'string' || !password) return null;
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(`couplegoal-lookup-enc-v2:${cleanUser}`),
+      iterations: 100000,
+      hash: 'SHA-256'
+    },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    [usage]
+  );
+}
+
+export async function encryptLookupEmail(username, password, email) {
+  const key = await deriveLoginLookupAesKey(username, password, 'encrypt');
+  if (!key || typeof email !== 'string' || !email.trim()) return null;
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(email.trim().toLowerCase())
+  );
+  return {
+    v: 2,
+    iv: bytesToHex(iv),
+    ct: bytesToHex(ct)
+  };
+}
+
+export async function decryptLookupEmail(username, password, record) {
+  if (!record || record.v !== 2 || typeof record.iv !== 'string' || typeof record.ct !== 'string') {
+    return null;
+  }
+  const key = await deriveLoginLookupAesKey(username, password, 'decrypt');
+  if (!key) return null;
+  try {
+    const pt = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: hexToBytes(record.iv) },
+      key,
+      hexToBytes(record.ct)
+    );
+    return new TextDecoder().decode(pt);
+  } catch {
+    return null;
+  }
 }
 
 export function validateUsername(username) {

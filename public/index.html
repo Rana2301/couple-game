@@ -338,6 +338,10 @@
             <input id="customTurnCredInput" type="password" placeholder="Optional credential">
           </label>
         </div>
+        <label class="field" style="flex-direction: row; align-items: center; gap: 10px; cursor: pointer;">
+          <input id="forceRelayOnlyInput" type="checkbox" style="width: auto; accent-color: var(--primary);">
+          <span>Hide My IP Address (Force TURN Relay Only — prevents peer IP exposure)</span>
+        </label>
         <div class="call-controls">
           <button class="btn btn-primary btn-sm" type="submit">Save Relay Settings</button>
           <button id="resetTurnBtn" class="btn btn-outline btn-sm" type="button">Reset to Default</button>

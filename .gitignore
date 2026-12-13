@@ -1,0 +1,16 @@
+# Local runtime secrets & SQLite databases
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.hmac_secret
+
+# Dependencies & environment files
+node_modules/
+functions/node_modules/
+.env
+.env.*
+.firebase/
+firebase-debug.log
+firestore-debug.log
+.DS_Store

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {
   generateHostId,
   computePinVerifier,
+  deriveLoginLookupId,
+  encryptLookupEmail,
+  decryptLookupEmail,
   validateUsername,
   generateUniqueNumberTag,
   attachNumberToDisplayName,
@@ -366,4 +369,23 @@ test('Spark Engine: New Couple Games (Hearts & Stars Tic-Tac-Toe, Memory Match D
   assert.equal(wyr.winnerId, 'u1');
   assert.equal(wyr.matchResult.scores.u1.points, 345);
   assert.equal(wyr.matchResult.scores.u2.points, 180);
+});
+
+test('Spark Engine Privacy: encrypted login_lookup v2 hides email and rejects wrong password', async () => {
+  const id1 = await deriveLoginLookupId('Maya_4829', 'StrongPass!1');
+  const id2 = await deriveLoginLookupId('Maya_4829', 'WrongPass!2');
+  assert.match(id1, /^[0-9a-f]{64}$/);
+  assert.match(id2, /^[0-9a-f]{64}$/);
+  assert.notEqual(id1, id2);
+
+  const enc = await encryptLookupEmail('Maya_4829', 'StrongPass!1', 'Maya@Example.com');
+  assert.equal(enc.v, 2);
+  assert.equal(enc.ct.includes('maya'), false);
+  assert.equal(enc.ct.includes('example'), false);
+
+  const decrypted = await decryptLookupEmail('maya_4829', 'StrongPass!1', enc);
+  assert.equal(decrypted, 'maya@example.com');
+
+  const wrongPw = await decryptLookupEmail('maya_4829', 'WrongPass!2', enc);
+  assert.equal(wrongPw, null);
 });

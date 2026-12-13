@@ -41,7 +41,8 @@ export async function purgeRoomDocument(db, hostId) {
     deleteCollectionDocs(db, roomRef.collection('server_state')),
     deleteCollectionDocs(db, roomRef.collection('private')),
     deleteCollectionDocs(db, roomRef.collection('chat')),
-    deleteCollectionDocs(db, roomRef.collection('signals'))
+    deleteCollectionDocs(db, roomRef.collection('signals')),
+    deleteCollectionDocs(db, roomRef.collection('pin_check'))
   ]);
   await roomRef.delete();
 }
@@ -82,6 +83,7 @@ async function checkRateLimit(db, key, maxHits, windowMs) {
 export function createRoomService({ db, authAdmin = null }) {
   return {
     async registerProfile({ uid, usernameRaw, displayNameRaw, ipHash }) {
+      await checkRateLimit(db, `reg_ip_${ipHash || 'unknown'}`, 10, 60_000);
       const username = validateUsername(usernameRaw);
       const displayName = validateDisplayName(displayNameRaw);
       if (!username) {
@@ -153,6 +155,7 @@ export function createRoomService({ db, authAdmin = null }) {
     },
 
     async createRoom({ uid, gameType, passcode, ipHash }) {
+      await checkRateLimit(db, `create_ip_${ipHash || 'unknown'}`, 15, 60_000);
       if (!isValidGameType(gameType)) {
         throw new ServiceError('invalid-argument', 'Unsupported game type');
       }
@@ -222,6 +225,8 @@ export function createRoomService({ db, authAdmin = null }) {
       }
 
       await checkRateLimit(db, `join_${uid}`, 12, 60_000);
+      await checkRateLimit(db, `join_ip_${ipHash || 'unknown'}`, 20, 60_000);
+      await checkRateLimit(db, `join_room_${hostId}`, 10, 60_000);
 
       const userSnap = await db.collection('users').doc(uid).get();
       if (!userSnap.exists) {
