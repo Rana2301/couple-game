@@ -1,0 +1,18 @@
+{
+  "name": "couple-goal-games",
+  "version": "1.0.0",
+  "description": "Private, security-hardened 2-player couple gaming platform with live WebRTC video/voice chat",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@dataconnect/generated": "file:src/dataconnect-generated",
+    "firebase": "^13.4.0"
+  }
+}

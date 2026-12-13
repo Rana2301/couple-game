@@ -1,0 +1,13 @@
+{
+  "name": "couple-goal-functions",
+  "description": "Cloud Functions backend for Couple Goal (couple-goal-8b073)",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.3.2"
+  }
+}

@@ -1,0 +1,214 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function roomDoc(hostId) {
+      return get(/databases/$(database)/documents/rooms/$(hostId));
+    }
+
+    function isVerifiedMember(hostId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/rooms/$(hostId))
+        && request.auth.uid in roomDoc(hostId).data.playerIds;
+    }
+
+    function isValidHostId(hostId) {
+      return hostId.matches('^DUO-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$');
+    }
+
+    // 1. Unique Usernames Registry: prevents duplicate usernames & hijacking
+    match /usernames/{username} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && username.matches('^[a-z0-9_]{3,24}$')
+        && !exists(/databases/$(database)/documents/usernames/$(username))
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid;
+      allow update: if false;
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // 1b. Username-to-Email Login Lookup (single-doc get only; listing strictly blocked)
+    match /login_lookup/{username} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isSignedIn()
+        && username.matches('^[a-z0-9_]{3,24}$')
+        && request.resource.data.keys().hasOnly(['uid', 'email'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email is string
+        && request.resource.data.email.size() >= 3
+        && request.resource.data.email.size() <= 160
+        && existsAfter(/databases/$(database)/documents/usernames/$(username))
+        && getAfter(/databases/$(database)/documents/usernames/$(username)).data.uid == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // 2. User Profiles, Personal Security Logs, and Match History (strictly owner-only)
+    match /users/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username is string
+        && request.resource.data.username.matches('^[a-z0-9_]{3,24}$')
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2
+        && request.resource.data.displayName.size() <= 32;
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.username == resource.data.username;
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+
+      match /security_events/{eventId} {
+        allow read: if isSignedIn() && request.auth.uid == uid;
+        allow create: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['eventType', 'detail', 'createdAt'])
+          && request.resource.data.eventType is string
+          && request.resource.data.createdAt is int;
+        allow update: if false;
+        allow delete: if isSignedIn() && request.auth.uid == uid;
+      }
+
+      match /matches/{matchId} {
+        allow read, delete: if isSignedIn() && request.auth.uid == uid;
+        allow create: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['gameType', 'winnerId', 'summary', 'playedAt'])
+          && request.resource.data.playedAt is int;
+        allow update: if false;
+      }
+    }
+
+    // 3. Couple Rooms: strictly max 2 players, no room listing, optional server-checked PIN
+    match /rooms/{hostId} {
+      allow list: if false;
+      allow get: if isSignedIn() && (
+        request.auth.uid in resource.data.playerIds
+        || (resource.data.locked == false && resource.data.playerIds.size() == 1 && resource.data.status == 'waiting')
+      );
+
+      allow create: if isSignedIn()
+        && isValidHostId(hostId)
+        && request.resource.data.hostId == hostId
+        && request.resource.data.hostUserId == request.auth.uid
+        && request.resource.data.playerIds == [request.auth.uid]
+        && request.resource.data.maxPlayers == 2
+        && request.resource.data.locked == false
+        && request.resource.data.status == 'waiting';
+
+      // Partner Join OR In-Room Gameplay / Game Switch / Exit
+      allow update: if isSignedIn() && (
+        // Case A: Partner joining an unlocked 1/2 room (strictly blocks 3rd user!)
+        (
+          resource.data.locked == false
+          && resource.data.status == 'waiting'
+          && resource.data.playerIds.size() == 1
+          && !(request.auth.uid in resource.data.playerIds)
+          && request.resource.data.hostId == resource.data.hostId
+          && request.resource.data.hostUserId == resource.data.hostUserId
+          && request.resource.data.maxPlayers == 2
+          && request.resource.data.locked == true
+          && request.resource.data.status == 'playing'
+          && request.resource.data.playerIds.size() == 2
+          && request.resource.data.playerIds[0] == resource.data.hostUserId
+          && request.resource.data.playerIds[1] == request.auth.uid
+          && (
+            resource.data.hasPasscode == false
+            || (
+              exists(/databases/$(database)/documents/rooms/$(hostId)/pin_check/hash)
+              && request.resource.data.joinPinProof is string
+              && request.resource.data.joinPinProof == get(/databases/$(database)/documents/rooms/$(hostId)/pin_check/hash).data.verifier
+            )
+          )
+        )
+        ||
+        // Case B: Verified room member updating game state, host migrating to new game, or either partner exiting
+        (
+          request.auth.uid in resource.data.playerIds
+          && request.resource.data.hostId == resource.data.hostId
+          && request.resource.data.hostUserId == resource.data.hostUserId
+          && request.resource.data.playerIds == resource.data.playerIds
+          && request.resource.data.maxPlayers == 2
+          && request.resource.data.hasPasscode == resource.data.hasPasscode
+          && request.resource.data.status in ['waiting', 'playing', 'migrated', 'closed']
+        )
+      );
+
+      allow delete: if isSignedIn() && request.auth.uid in resource.data.playerIds;
+
+      // PIN verifier: NEVER readable by clients; only created by host and verified inside rules
+      match /pin_check/{docId} {
+        allow read: if false;
+        allow create: if isSignedIn()
+          && docId == 'hash'
+          && roomDoc(hostId).data.hostUserId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['verifier'])
+          && request.resource.data.verifier is string;
+        allow update: if false;
+        allow delete: if isVerifiedMember(hostId);
+      }
+
+      // Per-user private state (UNO hand, Quiz secret pick)
+      match /private/{uid} {
+        // Quiz answers become readable to partner ONLY after room marks quizRevealed == true
+        allow read: if isVerifiedMember(hostId) && (
+          request.auth.uid == uid
+          || (
+            roomDoc(hostId).data.gameType == 'quiz'
+            && roomDoc(hostId).data.gameState.phase in ['reveal', 'finished']
+          )
+        );
+        allow create, update: if isVerifiedMember(hostId);
+        allow delete: if isVerifiedMember(hostId);
+      }
+
+      // Ephemeral in-room chat: strictly scoped to the 2 partners
+      match /chat/{msgId} {
+        allow read: if isVerifiedMember(hostId);
+        allow create: if isVerifiedMember(hostId)
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'sentAt', 'replyToSender', 'replyToText'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderName is string
+          && request.resource.data.senderName.size() >= 2
+          && request.resource.data.senderName.size() <= 32
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 400
+          && request.resource.data.sentAt is int
+          && (!('replyToSender' in request.resource.data) || (request.resource.data.replyToSender is string && request.resource.data.replyToSender.size() <= 32))
+          && (!('replyToText' in request.resource.data) || (request.resource.data.replyToText is string && request.resource.data.replyToText.size() <= 140));
+        allow update: if false;
+        allow delete: if isVerifiedMember(hostId);
+      }
+
+      // Private 1-to-1 WebRTC DTLS-SRTP signaling relay (offer, answer, ICE)
+      match /signals/{signalId} {
+        allow read: if isVerifiedMember(hostId);
+        allow create: if isVerifiedMember(hostId)
+          && request.resource.data.keys().hasOnly(['fromUid', 'toUid', 'signalType', 'payload', 'createdAt'])
+          && request.resource.data.fromUid == request.auth.uid
+          && request.resource.data.toUid is string
+          && request.resource.data.toUid != request.auth.uid
+          && request.resource.data.toUid in roomDoc(hostId).data.playerIds
+          && request.resource.data.signalType in ['call_invite', 'call_accept', 'call_reject', 'call_end', 'offer', 'answer', 'ice']
+          && request.resource.data.createdAt is int;
+        allow update: if false;
+        allow delete: if isVerifiedMember(hostId);
+      }
+    }
+
+    // Default deny for everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

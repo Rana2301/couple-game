@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Couple Goal — Private Couple Games &amp; Video Arcade</title>
+  <link rel="stylesheet" href="/css/styles.css?v=20261207-1">
+</head>
+<body>
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+  <div id="bgHearts" class="bg-hearts" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-heart">&#9829;</span>
+      <div>
+        <span class="brand-name">Couple Goal</span>
+        <span class="brand-tag">2-Player Encrypted Couple Arcade</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div id="userChip" class="user-chip hidden">
+        <span id="userDisplayName"></span>
+        <button id="logoutBtn" class="btn btn-outline btn-sm" type="button">Log Out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toastBanner" class="toast hidden" role="alert"></div>
+
+    <!-- AUTH VIEW -->
+    <section id="authView" class="auth-layout">
+      <div class="card auth-card">
+        <div class="auth-tabs">
+          <button id="tabLogin" class="tab-btn active" type="button">Sign In</button>
+          <button id="tabRegister" class="tab-btn" type="button">Create Account</button>
+        </div>
+
+        <form id="loginForm" class="stack">
+          <h2>Welcome back, lovebirds</h2>
+          <p class="muted">Sign in using your email or username and password to enter your private couple room.</p>
+          <label class="field">
+            <span>Email Address or Username</span>
+            <input id="loginIdentifier" type="text" autocomplete="username" inputmode="email" required placeholder="e.g. alex@example.com or alex_love">
+          </label>
+          <label class="field">
+            <span>Password (Required)</span>
+            <input id="loginPassword" type="password" autocomplete="current-password" required placeholder="••••••••">
+          </label>
+          <div id="loginError" class="form-error hidden" role="alert"></div>
+          <button class="btn btn-primary" type="submit">Sign In Securely</button>
+        </form>
+
+        <form id="registerForm" class="stack hidden">
+          <h2>Create your couple account</h2>
+          <p class="muted">Every account gets a unique #Number &amp; unique username so logins never mix.</p>
+          <label class="field">
+            <span>Display Name (unique #number auto-attached)</span>
+            <div class="input-with-addon">
+              <input id="regDisplayName" type="text" minlength="2" maxlength="26" required placeholder="e.g. Maya">
+              <span id="regTagPreview" class="tag-preview-pill">#1000</span>
+              <button id="regenTagBtn" class="btn btn-outline btn-sm" type="button" title="Generate new unique number">New #</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Unique Username (lowercase, 3–24 chars)</span>
+            <input id="regUsername" type="text" autocomplete="username" minlength="3" maxlength="24" required placeholder="e.g. maya_4829">
+            <span id="regUsernameStatus" class="field-status hidden"></span>
+          </label>
+          <label class="field">
+            <span>Email Address</span>
+            <input id="regEmail" type="email" autocomplete="email" required placeholder="e.g. maya@example.com">
+          </label>
+          <label class="field">
+            <span>Strong Password (8+ chars, required)</span>
+            <input id="regPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required placeholder="Create a strong password">
+          </label>
+          <div id="regError" class="form-error hidden" role="alert"></div>
+          <button class="btn btn-primary" type="submit">Create Secure Account</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- LOBBY VIEW -->
+    <section id="lobbyView" class="hidden">
+      <div class="lobby-header">
+        <div>
+          <h1>Pick a Game &amp; Invite Your Partner</h1>
+          <p class="muted">Create a room to generate your unique Host ID, or enter your partner's Host ID to jump right in.</p>
+        </div>
+      </div>
+
+      <div class="lobby-grid">
+        <div class="card">
+          <h3>1. Host a Couple Room</h3>
+          <p class="muted">Choose a game, optionally add a secret PIN, and share your generated Host ID.</p>
+
+          <div class="game-picker-head">
+            <span class="game-picker-label">Choose a Game</span>
+            <div class="game-scroll-nav">
+              <button id="gameScrollPrev" class="btn btn-ghost btn-sm" type="button" aria-label="Scroll games left">&larr;</button>
+              <span class="game-swipe-hint">Swipe &rarr;</span>
+              <button id="gameScrollNext" class="btn btn-ghost btn-sm" type="button" aria-label="Scroll games right">&rarr;</button>
+            </div>
+          </div>
+          <div id="gamePickerGrid" class="game-picker"></div>
+
+          <div id="unoVariantSection" class="uno-variant-section hidden">
+            <div class="uno-variant-head">
+              <span class="game-picker-label">Select Which UNO Game to Play</span>
+              <span class="badge badge-lock">6 UNO Modes</span>
+            </div>
+            <div id="unoVariantGrid" class="uno-variant-grid"></div>
+          </div>
+
+          <form id="createRoomForm" class="stack mt-16">
+            <label class="field">
+              <span>Optional Partner Passcode / PIN (4–24 chars)</span>
+              <input id="createPasscode" type="password" maxlength="24" placeholder="Leave blank for Host ID only">
+            </label>
+            <button id="createRoomSubmitBtn" class="btn btn-primary" type="submit">Start Game</button>
+          </form>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <h3>2. Join Partner's Host ID</h3>
+            <p class="muted">Paste the Host ID your partner shared with you.</p>
+            <form id="joinRoomForm" class="stack mt-12">
+              <label class="field">
+                <span>Partner's Host ID</span>
+                <input id="joinHostId" type="text" required placeholder="DUO-XXXX-XXXX" maxlength="14">
+              </label>
+              <label class="field">
+                <span>Partner Passcode (if set)</span>
+                <input id="joinPasscode" type="password" maxlength="24" placeholder="Optional PIN">
+              </label>
+              <button class="btn btn-accent" type="submit">Join Couple Room</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>Recent Couple Matches</h3>
+            <div id="recentMatchesList" class="recent-list muted">No matches played yet.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACTIVE ROOM VIEW -->
+    <section id="roomView" class="hidden">
+      <div class="room-bar card">
+        <div class="room-bar-top">
+          <div class="room-game-meta">
+            <div id="roomGameChip" class="room-game-chip hidden">
+              <img id="roomGameThumb" class="room-game-thumb" alt="Selected game thumbnail">
+              <span id="roomGameTitle" class="room-game-title"></span>
+            </div>
+            <span class="badge badge-lock" id="roomLockBadge">1/2 Waiting</span>
+          </div>
+          <div class="room-players" id="roomPlayersBar"></div>
+        </div>
+
+        <div class="room-bar-bottom">
+          <div class="room-id-box">
+            <div class="room-id-meta">
+              <span class="room-id-label">Private Host ID</span>
+              <span class="room-id-code" id="roomHostIdText">DUO-XXXX-XXXX</span>
+            </div>
+            <div class="room-id-actions">
+              <button id="copyHostIdBtn" class="btn btn-outline btn-sm" type="button">Copy ID</button>
+              <button id="copyInviteLinkBtn" class="btn btn-primary btn-sm" type="button">Copy Invite Link</button>
+            </div>
+          </div>
+
+          <div class="room-controls">
+            <label class="inline-select">
+              <span class="muted">Game:</span>
+              <select id="switchGameSelect"></select>
+            </label>
+            <label id="switchUnoVariantWrap" class="inline-select hidden">
+              <span class="muted">UNO:</span>
+              <select id="switchUnoVariantSelect"></select>
+            </label>
+            <div class="room-control-btns">
+              <button id="soundToggleBtn" class="btn btn-outline btn-sm" type="button" title="Toggle game sound effects">Sound: On</button>
+              <button id="leaveRoomBtn" class="btn btn-danger btn-sm" type="button">Exit Game</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="roomWorkspace" class="room-workspace">
+        <div class="card game-stage">
+          <div id="gameArena"></div>
+        </div>
+
+        <aside id="roomSidebar" class="sidebar-col">
+          <!-- VIDEO / VOICE CALL CARD (WhatsApp / Instagram / Snapchat PiP + Voice Pill) -->
+          <div id="callCard" class="card call-card">
+            <div id="callDragHandle" class="call-header">
+              <div class="call-title-block">
+                <div class="call-title-row">
+                  <h3>Partner Call</h3>
+                  <span id="callTimerBadge" class="call-timer-pill hidden">00:00</span>
+                </div>
+                <span id="rtcStatusText" class="rtc-badge">Ready for encrypted call</span>
+              </div>
+              <div class="call-header-actions">
+                <button id="floatCallBtn" class="btn btn-ghost btn-sm hidden" type="button" title="Float video call over game (WhatsApp PiP style)">Float</button>
+                <button id="miniCallBtn" class="btn btn-ghost btn-sm hidden" type="button" title="Minimize call to compact floating pill">Mini</button>
+                <button id="openTurnModalBtn" class="btn btn-ghost btn-sm" type="button" title="Configure or test TURN relay for different networks">Relay</button>
+                <button id="e2eeInfoBtn" class="e2e-pill" type="button" title="End-to-End Encrypted (DTLS-SRTP + ECDH P-256) — tap to verify">&#128274; E2EE</button>
+              </div>
+            </div>
+
+            <div id="miniCallStrip" class="mini-call-strip hidden">
+              <span class="live-call-dot"></span>
+              <span class="mini-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+              <button id="miniE2eeBtn" class="mini-e2ee-btn" type="button" title="Verify End-to-End Encryption">&#128274;</button>
+              <span id="miniCallLabel" class="mini-call-label">Voice • 00:00</span>
+              <div class="mini-call-actions">
+                <button id="miniEnableMediaBtn" class="btn btn-primary btn-sm hidden" type="button">Tap Audio</button>
+                <button id="miniMicBtn" class="btn btn-outline btn-sm call-mic-btn" type="button" title="Mute / Unmute Mic">Mute</button>
+                <button id="miniCamBtn" class="btn btn-outline btn-sm" type="button" title="Turn Camera On / Off">Cam</button>
+                <button id="miniExpandBtn" class="btn btn-ghost btn-sm" type="button" title="Expand / PiP view">PiP</button>
+                <button id="miniEndBtn" class="btn btn-danger btn-sm" type="button" title="End Call">End</button>
+              </div>
+            </div>
+
+            <div class="video-stage">
+              <video id="remoteVideo" class="remote-video" autoplay playsinline webkit-playsinline></video>
+              <div id="remotePlaceholder" class="video-placeholder">
+                <span id="remoteAvatarRing" class="avatar-ring">&#9829;</span>
+                <span id="remotePlaceholderLabel">Partner camera off / idle</span>
+              </div>
+              <span id="remoteMicMutedBadge" class="remote-mic-badge hidden" title="Partner muted microphone">Partner Muted</span>
+              <video id="localVideo" class="local-video hidden" autoplay playsinline webkit-playsinline muted title="Your camera preview (tap in PiP to flip)"></video>
+              <button id="enableMediaBtn" class="btn btn-primary btn-sm media-play-btn hidden" type="button">Tap for Sound/Video</button>
+            </div>
+
+            <div id="incomingCallBar" class="incoming-call hidden">
+              <div class="incoming-call-head">
+                <span class="incoming-ring-pulse" aria-hidden="true">&#128222;</span>
+                <span id="incomingCallText">Partner is calling you...</span>
+                <span class="e2e-pill">&#128274; E2EE</span>
+              </div>
+              <div class="incoming-actions">
+                <button id="acceptVideoCallBtn" class="btn btn-primary btn-sm" type="button">Accept Video</button>
+                <button id="acceptVoiceCallBtn" class="btn btn-accent btn-sm" type="button">Voice Only</button>
+                <button id="rejectCallBtn" class="btn btn-danger btn-sm" type="button">Decline</button>
+              </div>
+            </div>
+
+            <div class="call-controls">
+              <button id="startVideoCallBtn" class="btn btn-primary btn-sm" type="button">Video Call</button>
+              <button id="startVoiceCallBtn" class="btn btn-accent btn-sm" type="button">Voice Call</button>
+              <button id="toggleMicBtn" class="btn btn-outline btn-sm call-mic-btn hidden" type="button">Mute Mic</button>
+              <button id="toggleCamBtn" class="btn btn-outline btn-sm hidden" type="button">Cam Off</button>
+              <button id="switchCamBtn" class="btn btn-outline btn-sm hidden" type="button" title="Switch Front / Back Camera">Flip Cam</button>
+              <button id="retryCallBtn" class="btn btn-outline btn-sm hidden" type="button">Retry Relay</button>
+              <button id="endCallBtn" class="btn btn-danger btn-sm hidden" type="button">End Call</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- FLOATING COUPLE BUBBLE CHAT (Tap Bubble to Open • Quick Replies • Word-Fix Suggestions) -->
+      <div id="chatBubbleWidget" class="chat-bubble-widget">
+        <button id="chatPeekToast" class="chat-peek-toast hidden" type="button" aria-label="New partner message"></button>
+
+        <div id="chatCard" class="card chat-card chat-bubble-drawer hidden" role="dialog" aria-label="Private Couple Chat">
+          <div class="chat-header">
+            <div class="chat-header-title">
+              <h3>Private Couple Chat</h3>
+              <span class="muted small">RAM-only • Auto-wipes</span>
+            </div>
+            <button id="closeChatBubbleBtn" class="btn btn-ghost btn-sm chat-min-btn" type="button" title="Minimize to chat bubble">&#10005;</button>
+          </div>
+          <div id="chatMessages" class="chat-messages"></div>
+          <div id="chatQuickReplies" class="chat-quick-replies" aria-label="Couple quick replies"></div>
+          <div id="chatReplyBar" class="chat-reply-bar hidden">
+            <span id="chatReplyPreview"></span>
+            <button id="cancelReplyBtn" class="btn btn-ghost btn-sm" type="button">&times;</button>
+          </div>
+          <div id="chatSuggestBar" class="chat-suggest-bar hidden" aria-label="Word fix and couple suggestions"></div>
+          <form id="chatForm" class="chat-form">
+            <input id="chatInput" type="text" maxlength="400" autocomplete="off" placeholder="Message partner (or tap quick reply)...">
+            <button class="btn btn-primary btn-sm" type="submit">Send</button>
+          </form>
+        </div>
+
+        <button id="chatBubbleBtn" class="chat-bubble-fab" type="button" aria-expanded="false" aria-label="Open Private Couple Chat Bubble">
+          <span class="chat-fab-pulse" aria-hidden="true"></span>
+          <svg class="chat-fab-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+            <path d="M12 3C6.48 3 2 6.92 2 11.75c0 2.73 1.44 5.17 3.72 6.77-.16 1.24-.66 2.52-1.45 3.48 1.69-.17 3.41-.82 4.68-1.69.98.28 2.01.44 3.05.44 5.52 0 10-3.92 10-8.75S17.52 3 12 3z" fill="currentColor"/>
+            <path d="M12 15.6l-.45-.41C9.5 13.34 8.2 12.16 8.2 10.7c0-1.15.9-2.05 2.05-2.05.65 0 1.28.31 1.75.81.47-.5 1.1-.81 1.75-.81 1.15 0 2.05.9 2.05 2.05 0 1.46-1.3 2.64-3.35 4.49L12 15.6z" fill="#ffe4e6"/>
+          </svg>
+          <span id="chatUnreadBadge" class="chat-unread-badge hidden">0</span>
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- CROSS-NETWORK TURN RELAY MODAL -->
+  <div id="turnModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="card modal-card">
+      <div class="modal-header">
+        <h2>Cross-Network Video &amp; Voice Relay (TURN)</h2>
+        <button id="closeTurnModalBtn" class="btn btn-ghost btn-sm" type="button">Close</button>
+      </div>
+      <p class="muted">When you and your partner are on different networks (Wi-Fi vs 4G/5G or strict routers), WebRTC requires a working TURN relay. If the shared public relay is overloaded or blocked, add your own free Metered TURN API URL (20 GB/month free at metered.ca/tools/openrelay).</p>
+
+      <div class="turn-test-box mt-12">
+        <button id="testTurnBtn" class="btn btn-accent btn-sm" type="button">Test Relay on Current Network</button>
+        <div id="turnTestResult" class="muted small mt-12">Click test to verify whether STUN and TURN relay candidates work on your connection.</div>
+      </div>
+
+      <form id="turnConfigForm" class="stack mt-16">
+        <label class="field">
+          <span>Metered TURN Credentials API URL (Recommended)</span>
+          <input id="turnApiUrlInput" type="url" placeholder="https://yourapp.metered.live/api/v1/turn/credentials?apiKey=...">
+        </label>
+        <label class="field">
+          <span>Or Custom TURN Server URL</span>
+          <input id="customTurnUrlInput" type="text" placeholder="turns:global.relay.metered.ca:443?transport=tcp">
+        </label>
+        <div class="turn-cred-grid">
+          <label class="field">
+            <span>TURN Username</span>
+            <input id="customTurnUserInput" type="text" placeholder="Optional username">
+          </label>
+          <label class="field">
+            <span>TURN Credential / Password</span>
+            <input id="customTurnCredInput" type="password" placeholder="Optional credential">
+          </label>
+        </div>
+        <div class="call-controls">
+          <button class="btn btn-primary btn-sm" type="submit">Save Relay Settings</button>
+          <button id="resetTurnBtn" class="btn btn-outline btn-sm" type="button">Reset to Default</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- END-TO-END ENCRYPTION VERIFICATION MODAL -->
+  <div id="e2eeModal" class="modal-backdrop e2ee-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="e2eeModalTitle">
+    <div class="card modal-card e2ee-modal-card">
+      <div class="modal-header">
+        <h2 id="e2eeModalTitle">&#128274; End-to-End Encryption</h2>
+        <button id="closeE2eeModalBtn" class="btn btn-ghost btn-sm" type="button">Close</button>
+      </div>
+      <p class="muted">Your voice, video, and in-call mic/camera controls are encrypted directly between you and your partner. Neither the server nor any relay can listen or watch.</p>
+      <div class="e2ee-detail-box mt-12">
+        <div class="e2ee-detail-row">
+          <span class="muted small">Encryption Status</span>
+          <strong id="e2eeStatusText">Ready (DTLS-SRTP + ECDH P-256)</strong>
+        </div>
+        <div class="e2ee-detail-row">
+          <span class="muted small">Cipher Suite</span>
+          <strong id="e2eeCipherText">DTLS-SRTP + ECDH P-256 (AES-256-GCM)</strong>
+        </div>
+        <div class="e2ee-code-box">
+          <span class="muted small">Call Security Verification Code</span>
+          <div id="e2eeSafetyCodeText" class="e2ee-safety-code">Start or join a call to generate</div>
+          <span class="muted small">Compare with your partner — both screens show the exact same 12-digit code.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WINNER CONGRATULATION MODAL -->
+  <div id="winModal" class="modal-backdrop win-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="winModalTitle">
+    <div id="winConfettiLayer" class="win-confetti-layer" aria-hidden="true"></div>
+    <div class="card modal-card win-modal-card">
+      <div class="win-trophy-wrap" aria-hidden="true">
+        <div class="win-trophy-ring"></div>
+        <div class="win-trophy-badge">
+          <svg viewBox="0 0 64 64" width="44" height="44" aria-hidden="true">
+            <path d="M18 12h28v13c0 8.5-6.2 15.6-14 16.8V49h9v6H23v-6h9v-7.2C24.2 40.6 18 33.5 18 25V12z" fill="#f59e0b" stroke="#b45309" stroke-width="2.5" stroke-linejoin="round"/>
+            <path d="M18 16h-7c0 9 3.2 14 7 15M46 16h7c0 9-3.2 14-7 15" fill="none" stroke="#d97706" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="32" cy="24" r="4" fill="#fffbeb"/>
+          </svg>
+        </div>
+      </div>
+      <span id="winGameChip" class="win-game-chip"></span>
+      <h2 id="winModalTitle" class="win-title">Congratulations!</h2>
+      <p id="winModalSubtitle" class="win-subtitle"></p>
+      <div id="winScoresBox" class="stack mt-12"></div>
+      <div class="win-actions mt-16">
+        <button id="winPlayAgainBtn" class="btn btn-primary hidden" type="button">Play Again</button>
+        <button id="winCloseBtn" class="btn btn-outline" type="button">View Board</button>
+      </div>
+      <p id="winHostHint" class="muted small hidden mt-12">Wait for host to start the next round or pick another game.</p>
+    </div>
+  </div>
+
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+  <script type="module" src="/js/app.js?v=20261207-1"></script>
+</body>
+</html>

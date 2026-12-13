@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320">
+  <defs>
+    <radialGradient id="bgMem" cx="50%" cy="45%" r="75%">
+      <stop offset="0%" stop-color="#fff8ee"/>
+      <stop offset="60%" stop-color="#fce3d4"/>
+      <stop offset="100%" stop-color="#f3c5c0"/>
+    </radialGradient>
+    <linearGradient id="backGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ec6581"/>
+      <stop offset="100%" stop-color="#be2e4e"/>
+    </linearGradient>
+    <linearGradient id="faceGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#fff3e8"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="320" fill="url(#bgMem)"/>
+  <circle cx="110" cy="70" r="65" fill="#fdba74" opacity="0.32"/>
+  <circle cx="375" cy="250" r="70" fill="#fda4af" opacity="0.3"/>
+  <!-- Left Card Back -->
+  <g transform="translate(54 68) rotate(-10)">
+    <rect width="98" height="134" rx="16" fill="url(#backGrad)" stroke="#fff" stroke-width="4"/>
+    <circle cx="49" cy="67" r="24" fill="rgba(255,255,255,0.22)"/>
+    <text x="49" y="75" text-anchor="middle" font-size="30" font-weight="bold" fill="#fff">?</text>
+  </g>
+  <!-- Right Card Back -->
+  <g transform="translate(332 62) rotate(11)">
+    <rect width="98" height="134" rx="16" fill="#4a7fd4" stroke="#fff" stroke-width="4"/>
+    <circle cx="49" cy="67" r="24" fill="rgba(255,255,255,0.22)"/>
+    <text x="49" y="75" text-anchor="middle" font-size="30" font-weight="bold" fill="#fff">?</text>
+  </g>
+  <!-- Two Matched Glowing Cards in Center -->
+  <g transform="translate(132 78) rotate(-5)">
+    <rect width="106" height="146" rx="18" fill="url(#faceGrad)" stroke="#f59e0b" stroke-width="4.5"/>
+    <path d="M53 102 C53 102 22 83 22 61 A17 17 0 0 1 53 54 A17 17 0 0 1 84 61 C84 83 53 102 53 102 Z" fill="#e85d75"/>
+  </g>
+  <g transform="translate(244 82) rotate(6)">
+    <rect width="106" height="146" rx="18" fill="url(#faceGrad)" stroke="#f59e0b" stroke-width="4.5"/>
+    <path d="M53 102 C53 102 22 83 22 61 A17 17 0 0 1 53 54 A17 17 0 0 1 84 61 C84 83 53 102 53 102 Z" fill="#e85d75"/>
+  </g>
+  <!-- Matching Sparkles -->
+  <circle cx="240" cy="54" r="8" fill="#fbbf24"/>
+  <circle cx="212" cy="40" r="5" fill="#f43f5e"/>
+  <circle cx="268" cy="42" r="5" fill="#38bdf8"/>
+</svg>
